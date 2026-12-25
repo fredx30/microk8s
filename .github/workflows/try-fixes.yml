@@ -1,0 +1,37 @@
+name: Try fixes
+on:
+  push:
+    branches: [try-fixes]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [stock, fixed]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+      - name: Build package
+        run: bash trial/package.sh ${{ matrix.variant }}
+      - name: Install
+        run: |
+          sudo iptables -I DOCKER-USER -j ACCEPT || true
+          sudo snap install ./trial.snap --classic --dangerous
+          sudo microk8s status --wait-ready --timeout 600
+          sudo microk8s kubectl -n kube-system rollout status ds/calico-node --timeout=300s
+      - name: "Trial A: turn on the IPIP tunnel"
+        run: sudo bash trial/tunnel.sh ${{ matrix.variant }}
+      - name: "Trial B: containerd fails during the restart"
+        if: always()
+        run: sudo bash trial/containerd-failure.sh ${{ matrix.variant }}
+      - name: Logs
+        if: always()
+        run: |
+          sudo journalctl -u snap.microk8s.daemon-apiserver-kicker --no-pager | tail -60
+          sudo journalctl -u snap.microk8s.daemon-kubelite -u snap.microk8s.daemon-containerd --no-pager | grep 'systemd\[1\]' | tail -60
